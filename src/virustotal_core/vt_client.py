@@ -269,7 +269,7 @@ class VTClient:
                     payload = await transfer.json()
                 except Exception as exc:
                     raise VTAPIError(status=transfer.status, api_code="api_error") from exc
-        except aiohttp.ClientError as exc:
+        except (aiohttp.ClientError, TimeoutError, OSError) as exc:
             raise UploadResultUnknownError() from exc
         if not isinstance(payload, dict):
             raise VTAPIError(status=None, api_code="api_error")

@@ -61,7 +61,27 @@ class VTAPIError(Exception):
         retry_after: int | None = None,
     ) -> None:
         self.status = status
-        self.api_code = api_code
+        safe_codes = {
+            "api_error",
+            "missing_api_key",
+            "QuotaExceededError",
+            "NotFoundError",
+            "AuthenticationRequiredError",
+            "ForbiddenError",
+            "InvalidArgumentError",
+            "SourceNotFoundError",
+            "FileNotFoundError",
+            "UnselectiveUploadError",
+            "UnsupportedContentTypeError",
+            "UploadNotAvailableError",
+            "TooManyRequestsError",
+            "UserLimitExceededError",
+            "RequestTimeoutError",
+            "ServerError",
+            "ServiceUnavailableError",
+            "TransientServerError",
+        }
+        self.api_code = api_code if api_code in safe_codes else "api_error"
         self.retry_after = retry_after
         self.status_code = status
         self.retry_after_seconds = retry_after

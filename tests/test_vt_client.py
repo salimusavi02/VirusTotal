@@ -207,7 +207,6 @@ class VTClientTests(unittest.IsolatedAsyncioTestCase):
         now = datetime.now(timezone.utc).replace(microsecond=0)
         cases = [
             ("120", 120),
-            (format_datetime(now + timedelta(seconds=180), usegmt=True), 180),
             ("not-a-delay", None),
         ]
         for value, wanted in cases:
@@ -228,6 +227,60 @@ class VTClientTests(unittest.IsolatedAsyncioTestCase):
                         self.assertIsNone(caught.exception.retry_after)
             finally:
                 server.close()
+
+    async def test_retry_after_http_date_is_asserted(self):
+        before = datetime.now(timezone.utc).replace(microsecond=0)
+        date_value = format_datetime(before + timedelta(seconds=180), usegmt=True)
+
+        def respond(handler, method):
+            json_response(
+                handler,
+                429,
+                {"error": {"code": "QuotaExceededError"}},
+                {"Retry-After": date_value},
+            )
+
+        server = MockServer(make_handler(respond))
+        try:
+            async with VTClient.from_env(
+                request_gate=Gate(),
+                client_factory=lambda apikey, host: __import__("vt").Client(apikey, host=server.host),
+            ) as client:
+                with self.assertRaises(VTAPIError) as caught:
+                    await client.lookup_file("f" * 64)
+            retry_after = caught.exception.retry_after
+            self.assertIsNotNone(retry_after)
+            self.assertGreaterEqual(retry_after, 170)
+            self.assertLessEqual(retry_after, 180)
+        finally:
+            server.close()
+
+    async def test_untrusted_api_error_code_is_sanitized(self):
+        secret = "https://signed.example/upload?token=raw-secret"
+
+        def respond(handler, method):
+            json_response(
+                handler,
+                400,
+                {"error": {"code": secret}},
+                {"Retry-After": "30"},
+            )
+
+        server = MockServer(make_handler(respond))
+        try:
+            async with VTClient.from_env(
+                request_gate=Gate(),
+                client_factory=lambda apikey, host: __import__("vt").Client(apikey, host=server.host),
+            ) as client:
+                with self.assertRaises(VTAPIError) as caught:
+                    await client.lookup_file("d" * 64)
+            error = caught.exception
+            self.assertEqual(error.api_code, "api_error")
+            self.assertNotIn(secret, error.api_code)
+            self.assertNotIn(secret, str(error))
+            self.assertNotIn(secret, repr(error))
+        finally:
+            server.close()
 
     async def test_malformed_response_is_a_safe_api_error(self):
         def respond(handler, method):
@@ -350,6 +403,55 @@ class VTClientTests(unittest.IsolatedAsyncioTestCase):
         finally:
             api.close()
             signed.close()
+
+    async def test_signed_upload_timeout_maps_to_unknown_without_retry(self):
+        class FakeResponse:
+            status = 200
+            headers = {}
+
+            async def json_async(self):
+                return {"data": "https://signed.example/upload"}
+
+        class FakeVTClient:
+            async def get_async(self, path, *args):
+                return FakeResponse()
+
+            async def close_async(self):
+                return None
+
+        class TimeoutPost:
+            async def __aenter__(self):
+                raise TimeoutError("raw timeout")
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return None
+
+        class FakeSignedSession:
+            def __init__(self):
+                self.post_count = 0
+
+            def post(self, url, data=None):
+                self.post_count += 1
+                return TimeoutPost()
+
+            async def close(self):
+                return None
+
+        gate = Gate()
+        fake_signed = FakeSignedSession()
+        client = VTClient(
+            "test-secret",
+            gate,
+            client_factory=lambda apikey, host: FakeVTClient(),
+        )
+        client._signed_session = fake_signed
+        async with client:
+            with self.assertRaises(UploadResultUnknownError) as caught:
+                await client.submit_file(io.BytesIO(b"z"), size_bytes=32_000_001)
+
+        self.assertEqual(fake_signed.post_count, 1)
+        self.assertEqual(gate.calls, 2)
+        self.assertNotIn("raw timeout", str(caught.exception))
 
     async def test_sensitive_values_are_redacted_from_errors_and_repr(self):
         error = VTAPIError(429, "QuotaExceededError", 120)
