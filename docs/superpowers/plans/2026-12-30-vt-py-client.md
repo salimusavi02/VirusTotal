@@ -66,7 +66,7 @@
   - `VTAPIError` containing HTTP status, safe API error code, and parsed optional `Retry-After` seconds; `UploadResultUnknownError` represents an ambiguous upload result. Their string forms must exclude raw bodies, API keys, and signed URLs.
   - `NormalizedReport` fields matching FR-031–035 and `AnalysisStatus(vt_analysis_id: str, status: AnalysisState)` using only the required local state names.
 
-- [ ] **Step 1: Write focused failing tests**
+- [x] **Step 1: Write focused failing tests**
 
   Add tests named `test_missing_env_key_is_safe`,
   `test_lookup_404_returns_none`,
@@ -95,14 +95,14 @@
   `/files/upload_url` then the signed target, and a denied request gate makes
   no HTTP request.
 
-- [ ] **Step 2: Run the tests to confirm the missing implementation fails**
+- [x] **Step 2: Run the tests to confirm the missing implementation fails**
 
   Run: `$env:PYTHONPATH='src'; .\venv\Scripts\python.exe -m unittest discover -s tests -v`
 
   Expected: FAIL because `virustotal_core` and the adapter interfaces do not
   exist yet; no test may pass by contacting VirusTotal.
 
-- [ ] **Step 3: Implement the package and adapter**
+- [x] **Step 3: Implement the package and adapter**
 
   Add setuptools package metadata with name `virustotal-core`, version
   `0.1.0`, `requires-python = ">=3.11"`, pin `vt-py==0.22.0`, and declare
@@ -111,14 +111,14 @@
   headers remain available for retry metadata; isolate the tested multipart
   typing accommodation in one helper. Use no retry loop in the adapter.
 
-- [ ] **Step 4: Run the focused suite**
+- [x] **Step 4: Run the focused suite**
 
   Run: `$env:PYTHONPATH='src'; .\venv\Scripts\python.exe -m unittest discover -s tests -v`
 
   Expected: all tests pass, including the boundary, 404 distinction, status
   validation, gate, credential-isolation, and upload-ambiguity cases.
 
-- [ ] **Step 5: Verify the package installs and imports**
+- [x] **Step 5: Verify the package installs and imports**
 
   Run: `.\venv\Scripts\python.exe -m pip install -e . --no-deps`
 
@@ -126,7 +126,7 @@
 
   Expected: editable installation succeeds and prints `VTClient`.
 
-- [ ] **Step 6: Commit the task**
+- [x] **Step 6: Commit the task**
 
   ```powershell
   git add -- pyproject.toml src/virustotal_core tests/test_vt_client.py
