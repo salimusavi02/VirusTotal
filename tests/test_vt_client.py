@@ -282,6 +282,45 @@ class VTClientTests(unittest.IsolatedAsyncioTestCase):
         finally:
             server.close()
 
+    async def test_unhashable_api_error_code_is_sanitized(self):
+        malformed_payloads = [
+            {"error": {"code": ["raw-list-secret", {"nested": "value"}]}},
+            {"error": {"code": {"raw": "dict-secret", "signed_url": "https://signed.example/secret"}}},
+        ]
+        for payload in malformed_payloads:
+            malformed_code = payload["error"]["code"]
+            direct_error = VTAPIError(400, malformed_code)
+            self.assertEqual(direct_error.api_code, "api_error")
+            self.assertNotIn(repr(malformed_code), str(direct_error))
+            self.assertNotIn(repr(malformed_code), repr(direct_error))
+
+        for payload in malformed_payloads:
+            def respond(handler, method, payload=payload):
+                json_response(handler, 400, payload)
+
+            server = MockServer(make_handler(respond))
+            try:
+                async with VTClient.from_env(
+                    request_gate=Gate(),
+                    client_factory=lambda apikey, host: __import__("vt").Client(apikey, host=server.host),
+                ) as client:
+                    with self.assertRaises(VTAPIError) as caught:
+                        await client.lookup_file("9" * 64)
+                error = caught.exception
+                self.assertEqual(error.api_code, "api_error")
+                repr_text = repr(error)
+                text = str(error)
+                self.assertNotIn("raw-list-secret", repr_text)
+                self.assertNotIn("dict-secret", repr_text)
+                self.assertNotIn("raw-list-secret", text)
+                self.assertNotIn("dict-secret", text)
+                self.assertNotIn("signed.example", repr_text)
+                self.assertNotIn("signed.example", text)
+                self.assertNotIn("raw-list-secret", repr(error.attributes if hasattr(error, "attributes") else error))
+                self.assertNotIn("dict-secret", repr(error.attributes if hasattr(error, "attributes") else error))
+            finally:
+                server.close()
+
     async def test_malformed_response_is_a_safe_api_error(self):
         def respond(handler, method):
             handler.send_response(200)

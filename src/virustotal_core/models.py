@@ -81,7 +81,11 @@ class VTAPIError(Exception):
             "ServiceUnavailableError",
             "TransientServerError",
         }
-        self.api_code = api_code if api_code in safe_codes else "api_error"
+        self.api_code = (
+            api_code
+            if isinstance(api_code, str) and api_code in safe_codes
+            else "api_error"
+        )
         self.retry_after = retry_after
         self.status_code = status
         self.retry_after_seconds = retry_after
