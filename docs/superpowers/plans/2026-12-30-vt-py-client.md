@@ -148,3 +148,6 @@
 - The output layer serializes the normalized report into the FR-073 Envelope
   and validates it against Draft 2020-12 JSON Schema; no raw API object crosses
   the adapter boundary.
+
+The next milestone, SQLite persistence and request orchestration, is tracked in
+[`2026-12-30-vt-core-service.md`](./2026-12-30-vt-core-service.md).

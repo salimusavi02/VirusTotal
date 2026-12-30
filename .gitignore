@@ -44,3 +44,6 @@ Desktop.ini
 
 # IDE metadata
 .idea/
+
+# Git worktrees
+.worktrees/
