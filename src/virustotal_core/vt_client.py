@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from email.utils import parsedate_to_datetime
 from typing import BinaryIO, Callable
 
@@ -161,47 +162,63 @@ class VTClient:
         if not isinstance(attributes, dict):
             raise VTAPIError(status=None, api_code="api_error")
 
-        hashes = {
-            "md5": attributes.get("md5"),
-            "sha1": attributes.get("sha1"),
-            "sha256": attributes.get("sha256"),
+        hash_formats = {
+            "md5": re.compile(r"^[0-9a-f]{32}$"),
+            "sha1": re.compile(r"^[0-9a-f]{40}$"),
+            "sha256": re.compile(r"^[0-9a-f]{64}$"),
         }
+        hashes: dict[str, str | None] = {}
+        for key, pattern in hash_formats.items():
+            value = attributes.get(key)
+            if value is None:
+                hashes[key] = None
+            elif isinstance(value, str) and pattern.fullmatch(value):
+                hashes[key] = value
+            else:
+                raise VTAPIError(status=None, api_code="api_error")
+
         size = attributes.get("size")
-        if size is not None and (not isinstance(size, int) or isinstance(size, bool) or size < 0):
-            size = None
+        if size is not None:
+            if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+                raise VTAPIError(status=None, api_code="api_error")
+
+        name = attributes.get("meaningful_name")
+        if name is None:
+            name = attributes.get("name")
+        if name is not None and not isinstance(name, str):
+            raise VTAPIError(status=None, api_code="api_error")
+
+        mime_type = attributes.get("mime_type")
+        if mime_type is None:
+            mime_type = attributes.get("type_description")
+        if mime_type is not None and not isinstance(mime_type, str):
+            raise VTAPIError(status=None, api_code="api_error")
+
         report_file = ReportFile(
-            name=attributes.get("meaningful_name") or attributes.get("name"),
+            name=name,
             size_bytes=size,
-            mime_type=attributes.get("mime_type") or attributes.get("type_description"),
+            mime_type=mime_type,
         )
 
         raw_stats = attributes.get("last_analysis_stats")
         if raw_stats is None:
             raw_stats = attributes.get("statistics")
-        if isinstance(raw_stats, dict):
-            statistics = {
-                key: value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
-                for key, value in raw_stats.items()
-            }
-        else:
-            statistics = None
+        statistics = {}
+        for key in ("malicious", "suspicious", "harmless", "undetected"):
+            value = raw_stats.get(key) if isinstance(raw_stats, dict) else None
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                statistics[key] = value
+            else:
+                statistics[key] = None
 
-        malicious = statistics.get("malicious") if statistics else None
-        suspicious = statistics.get("suspicious") if statistics else None
+        malicious = statistics["malicious"]
+        suspicious = statistics["suspicious"]
         if isinstance(malicious, int) and malicious > 0:
             verdict = "malicious"
         elif isinstance(suspicious, int) and suspicious > 0:
             verdict = "suspicious"
-        elif statistics is not None:
-            if (
-                isinstance(malicious, int)
-                and isinstance(suspicious, int)
-                and malicious == 0
-                and suspicious == 0
-            ):
-                verdict = "clean"
-            else:
-                verdict = "unknown"
+        elif isinstance(malicious, int) and isinstance(suspicious, int) and malicious == 0 and suspicious == 0:
+            verdict = "clean"
         else:
             verdict = "unknown"
 
@@ -230,6 +247,9 @@ class VTClient:
                 form.add_field("file", file, filename="upload.bin")
                 response = await self._client.post_async("/files", data=form)
             except (aiohttp.ClientError, TimeoutError, OSError):
+                raise UploadResultUnknownError()
+            status = getattr(response, "status", None)
+            if status in (408, 429) or (isinstance(status, int) and status >= 500):
                 raise UploadResultUnknownError()
             payload = await self._raise_for_response(response)
             return self._submission_status(payload)
@@ -260,7 +280,7 @@ class VTClient:
             self._signed_session = aiohttp.ClientSession()
         await self._before_request()
         try:
-            async with self._signed_session.post(signed_url, data=file) as transfer:
+            async with self._signed_session.post(signed_url, data=file, allow_redirects=False) as transfer:
                 if transfer.status >= 400:
                     if transfer.status in (408, 429) or transfer.status >= 500:
                         raise UploadResultUnknownError()
@@ -268,9 +288,9 @@ class VTClient:
                 try:
                     payload = await transfer.json()
                 except Exception as exc:
-                    raise VTAPIError(status=transfer.status, api_code="api_error") from exc
+                    raise VTAPIError(status=transfer.status, api_code="api_error") from None
         except (aiohttp.ClientError, TimeoutError, OSError) as exc:
-            raise UploadResultUnknownError() from exc
+            raise UploadResultUnknownError() from None
         if not isinstance(payload, dict):
             raise VTAPIError(status=None, api_code="api_error")
         return self._submission_status(payload)

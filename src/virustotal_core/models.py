@@ -30,7 +30,7 @@ class NormalizedReport:
     hashes: Mapping[str, str | None]
     file: ReportFile
     analysis_status: str | None
-    statistics: Mapping[str, int | None] | None
+    statistics: Mapping[str, int | None]
     verdict: str
     schema_version: str = "1.0"
 
